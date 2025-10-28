@@ -4,82 +4,104 @@ import (
 	"alumni/app/models"
 	"alumni/app/repository"
 	"alumni/database"
-	"database/sql"
+	"context"
 	"fmt"
-	"strconv"
 	"log"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 )
 
+// Buat instance repository MongoDB
+var alumniRepo = repository.NewAlumniRepository(database.MongoDB)
+
+// ===================================================
+// GET ALL ALUMNI
+// ===================================================
 func GetAllAlumni(c *fiber.Ctx) error {
-	data, err := repository.GetAllAlumni()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	alumni, err := alumniRepo.GetAll(ctx)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"success": false,
-			"error":   "Gagal mengambil data",
+			"error":   "Gagal mengambil data alumni: " + err.Error(),
 		})
 	}
+
 	return c.JSON(fiber.Map{
 		"success": true,
-		"data":    data,
+		"data":    alumni,
 	})
 }
 
+// ===================================================
+// GET ALUMNI BY ID
+// ===================================================
 func GetAlumniByID(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
 	id := c.Params("id")
-	data, err := repository.GetAlumniByID(id)
+	alumni, err := alumniRepo.GetByID(ctx, id)
 	if err != nil {
-		if err == sql.ErrNoRows {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-				"success": false,
-				"error":   "Alumni tidak ditemukan",
-			})
-		}
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"success": false,
-			"error":   "Terjadi kesalahan server",
+			"error":   fmt.Sprintf("Alumni tidak ditemukan: %v", err),
 		})
 	}
+
 	return c.JSON(fiber.Map{
 		"success": true,
-		"data":    data,
+		"data":    alumni,
 	})
 }
 
+// ===================================================
+// JUMLAH ALUMNI BY TAHUN LULUS
+// ===================================================
 func Jumlah(c *fiber.Ctx) error {
-	var count int
-	err := database.DB.QueryRow("SELECT COUNT(*) FROM alumni WHERE tahun_lulus = 2027").Scan(&count)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tahun := 2027
+	count, err := alumniRepo.CountByTahunLulus(ctx, tahun)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"success": false,
-			"error":   "Gagal menghitung data alumni",
+			"error":   "Gagal menghitung jumlah alumni: " + err.Error(),
 		})
 	}
+
 	return c.JSON(fiber.Map{
 		"success": true,
 		"jumlah":  count,
 	})
 }
 
+// ===================================================
+// CREATE ALUMNI
+// ===================================================
 func CreateAlumni(c *fiber.Ctx) error {
-	var req models.CreateAlumniRequest
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
+	var req models.CreateAlumniRequest
 	if err := c.BodyParser(&req); err != nil {
-		fmt.Println("[DEBUG] BodyParser error:", err)
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"success": false,
-			"error":   "Request tidak valid",
+			"error":   "Format request tidak valid",
 		})
 	}
 
-	id, err := repository.CreateAlumni(req)
+	id, err := alumniRepo.Create(ctx, req)
 	if err != nil {
-		fmt.Println("[DEBUG] DB error:", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"success": false,
-			"error":   "Gagal menambahkan alumni",
+			"error":   "Gagal menambahkan alumni: " + err.Error(),
 		})
 	}
 
@@ -89,7 +111,13 @@ func CreateAlumni(c *fiber.Ctx) error {
 	})
 }
 
+// ===================================================
+// UPDATE ALUMNI
+// ===================================================
 func UpdateAlumni(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
 	id := c.Params("id")
 	var req models.UpdateAlumniRequest
 
@@ -100,17 +128,10 @@ func UpdateAlumni(c *fiber.Ctx) error {
 		})
 	}
 
-	rows, err := repository.UpdateAlumni(id, req)
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"success": false,
-			"error":   "Gagal update data",
-		})
-	}
-	if rows == 0 {
+	if err := alumniRepo.Update(ctx, id, req); err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"success": false,
-			"error":   "Alumni tidak ditemukan",
+			"error":   "Gagal update alumni: " + err.Error(),
 		})
 	}
 
@@ -119,20 +140,18 @@ func UpdateAlumni(c *fiber.Ctx) error {
 	})
 }
 
+// ===================================================
+// DELETE ALUMNI
+// ===================================================
 func DeleteAlumni(c *fiber.Ctx) error {
-	id := c.Params("id")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
-	rows, err := repository.DeleteAlumni(id)
-	if err != nil {
+	id := c.Params("id")
+	if err := alumniRepo.Delete(ctx, id); err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"success": false,
-			"error":   "Gagal menghapus data",
-		})
-	}
-	if rows == 0 {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"success": false,
-			"error":   "Alumni tidak ditemukan",
+			"error":   "Gagal menghapus alumni: " + err.Error(),
 		})
 	}
 
@@ -141,105 +160,104 @@ func DeleteAlumni(c *fiber.Ctx) error {
 	})
 }
 
+// ===================================================
+// GET ALUMNI BY GAJI RANGE
+// ===================================================
 func GetAlumniByGajiRange(c *fiber.Ctx) error {
-    min, err := strconv.Atoi(c.Query("min"))
-    if err != nil {
-        return c.Status(400).JSON(fiber.Map{
-            "error":   "Parameter 'min' harus angka",
-            "success": false,
-        })
-    }
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
-    max, err := strconv.Atoi(c.Query("max"))
-    if err != nil {
-        return c.Status(400).JSON(fiber.Map{
-            "error":   "Parameter 'max' harus angka",
-            "success": false,
-        })
-    }
-
-    alumni, err := repository.GetAlumniByGajiRange(min, max)
-    if err != nil {
-        log.Printf("[ERROR] GetAlumniByGajiRange: %v", err)
-        return c.Status(500).JSON(fiber.Map{
-            "error":   fmt.Sprintf("Server error: %v", err),
-            "success": false,
-        })
-    }
-
-    return c.JSON(fiber.Map{
-        "success": true,
-        "data":    alumni,
-    })
-}
-
-func GetAlumniPagination(c *fiber.Ctx) error {
-	page, _ := strconv.Atoi(c.Query("page", "1"))
-	limitStr := c.Query("limit","")
-	sortBy := c.Query("sortBy","a.nama")
-	order := c.Query("order", "asc")
-	search := c.Query ("search", "")
-
-	limit := -1
-	if limitStr != ""{
-		limit, _=strconv.Atoi(limitStr)
+	min, err := strconv.Atoi(c.Query("min"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Parameter 'min' harus angka",
+		})
 	}
 
-	offset := 0
-    if limit > 0 {
-        offset = (page - 1) * limit
-    }
+	max, err := strconv.Atoi(c.Query("max"))
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Parameter 'max' harus angka",
+		})
+	}
 
-	allowedSort := map[string]bool{
-        "a.nama": true, "a.tahun_lulus": true,
-        "p.posisi_jabatan": true, "p.bidang_industri": true, "p.gaji_range": true,
-    }
+	alumni, err := alumniRepo.GetByGajiRange(ctx, min, max)
+	if err != nil {
+		log.Println("[ERROR] GetAlumniByGajiRange:", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Gagal mengambil data: " + err.Error(),
+		})
+	}
 
-    if !allowedSort[sortBy] {
-        sortBy = "a.nama"
-    }
-
-    if strings.ToLower(order) != "desc" {
-        order = "asc"
-    }
-
-	alumni, err := repository.GetAlumniRepo(search, sortBy, order, limit, offset)
-    if err != nil {
-        return c.Status(500).JSON(fiber.Map{"error": err.Error()})
-    }
-
-    total, err := repository.CountAlumniRepo(search)
-    if err != nil {
-        return c.Status(500).JSON(fiber.Map{"error": err.Error()})
-    }
-
-	pages := 1
-    if limit > 0 {
-        pages = (total + limit - 1) / limit
-    }
-
-    response := models.AlumniResponse{
-        Data: alumni,
-        Meta: models.MetaInfo{
-            Page:   page,
-            Limit:  limit,
-            Total:  total,
-            Pages:  pages,
-            SortBy: sortBy,
-            Order:  order,
-            Search: search,
-        },
-    }
-
-    return c.JSON(response)
+	return c.JSON(fiber.Map{
+		"success": true,
+		"data":    alumni,
+	})
 }
 
-func GetTwoJobs(c *fiber.Ctx) error {
-	alumni, err := repository.GetTwoJobs()
+// ===================================================
+// GET ALUMNI PAGINATION
+// ===================================================
+func GetAlumniPagination(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	page, _ := strconv.Atoi(c.Query("page", "1"))
+	limit, _ := strconv.Atoi(c.Query("limit", "10"))
+	sortBy := c.Query("sortBy", "nama")
+	order := c.Query("order", "asc")
+	search := c.Query("search", "")
+
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 {
+		limit = 10
+	}
+
+	skip := int64((page - 1) * limit)
+	alumni, err := alumniRepo.GetPaginated(ctx, search, sortBy, order, int64(limit), skip)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": err.Error(),
 		})
 	}
-	return c.JSON(alumni)
+
+	total, _ := alumniRepo.CountSearch(ctx, search)
+	pages := int((total + int64(limit) - 1) / int64(limit))
+
+	response := models.AlumniResponse{
+		Data: alumni,
+		Meta: models.MetaInfo{
+			Page:   page,
+			Limit:  limit,
+			Total:  int(total),
+			Pages:  pages,
+			SortBy: sortBy,
+			Order:  strings.ToLower(order),
+			Search: search,
+		},
+	}
+
+	return c.JSON(response)
+}
+
+// ===================================================
+// GET ALUMNI DENGAN 2 PEKERJAAN
+// ===================================================
+func GetTwoJobs(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	alumni, err := alumniRepo.GetTwoJobs(ctx)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Gagal mengambil data: " + err.Error(),
+		})
+	}
+
+	return c.JSON(fiber.Map{
+		"success": true,
+		"data":    alumni,
+	})
 }

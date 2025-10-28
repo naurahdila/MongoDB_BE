@@ -1,43 +1,62 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"go.mongodb.org/mongo-driver/bson/primitive"
+)
 
 type Pekerjaan struct {
-	ID              uint       `json:"id" gorm:"primaryKey;column:id"`
-	AlumniID        uint       `json:"alumni_id" gorm:"not null;column:alumni_id"`
-	NamaPerusahaan  string     `json:"nama_perusahaan" gorm:"not null;column:nama_perusahaan"`
-	Posisi          string     `json:"posisi_jabatan" gorm:"not null;column:posisi_jabatan"`
-	BidangIndustri  string     `json:"bidang_industri" gorm:"column:bidang_industri"`
-	LokasiKerja     string     `json:"lokasi_kerja" gorm:"not null;column:lokasi_kerja"`
-	GajiRange       string     `json:"gaji_range" gorm:"column:gaji_range"`
-	GajiMin         int64      `json:"gaji_min"`
-	GajiMax         int64      `json:"gaji_max"`
-	TanggalMulai    time.Time  `json:"tanggal_mulai" gorm:"not null;column:tanggal_mulai_kerja"`
-	TanggalSelesai  *time.Time `json:"tanggal_selesai" gorm:"column:tanggal_selesai_kerja"`
-	StatusPekerjaan string     `json:"status_pekerjaan" gorm:"column:status_pekerjaan"`
-	Deskripsi       string     `json:"deskripsi" gorm:"column:deskripsi"`
-	CreatedAt       time.Time  `json:"created_at" gorm:"column:created_at"`
-	UpdatedAt       time.Time  `json:"updated_at" gorm:"column:updated_at"`
-	DeletedAt  		*time.Time `json:"deleted_at"`
-    DeletedBy       *int  		`json:"deleted_by"`
-	IsDelete      	bool   		`json:"is_delete"`
+	ID              primitive.ObjectID `bson:"_id,omitempty" json:"id,omitempty"`
+	AlumniID        primitive.ObjectID `bson:"alumni_id" json:"alumni_id"`
+	NamaPerusahaan  string             `bson:"nama_perusahaan" json:"nama_perusahaan"`
+	Posisi          string             `bson:"posisi_jabatan" json:"posisi_jabatan"`
+	BidangIndustri  string             `bson:"bidang_industri,omitempty" json:"bidang_industri,omitempty"`
+	LokasiKerja     string             `bson:"lokasi_kerja" json:"lokasi_kerja"`
+	GajiRange       string             `bson:"gaji_range,omitempty" json:"gaji_range,omitempty"`
+	GajiMin         int64              `bson:"gaji_min,omitempty" json:"gaji_min,omitempty"`
+	GajiMax         int64              `bson:"gaji_max,omitempty" json:"gaji_max,omitempty"`
+	TanggalMulai    time.Time          `bson:"tanggal_mulai" json:"tanggal_mulai"`
+	TanggalSelesai  *time.Time         `bson:"tanggal_selesai,omitempty" json:"tanggal_selesai,omitempty"`
+	StatusPekerjaan string             `bson:"status_pekerjaan,omitempty" json:"status_pekerjaan,omitempty"`
+	Deskripsi       string             `bson:"deskripsi,omitempty" json:"deskripsi,omitempty"`
 
-	Alumni Alumni `json:"alumni" gorm:"foreignKey:AlumniID;references:ID"`
-}
-
-func (Pekerjaan) TableName() string {
-	return "pekerjaan_alumni"
+	IsDelete  bool       `bson:"is_delete" json:"is_delete"`
+	DeletedAt *time.Time `bson:"deleted_at,omitempty" json:"deleted_at,omitempty"`
+	DeletedBy *string    `bson:"deleted_by,omitempty" json:"deleted_by,omitempty"`
+	CreatedAt time.Time  `bson:"created_at,omitempty" json:"created_at,omitempty"`
+	UpdatedAt time.Time  `bson:"updated_at,omitempty" json:"updated_at,omitempty"`
 }
 
 type CreatePekerjaanRequest struct {
-	AlumniID        uint       `json:"alumni_id"`
+	AlumniID        string     `json:"alumni_id"`
 	NamaPerusahaan  string     `json:"nama_perusahaan"`
 	Posisi          string     `json:"posisi_jabatan"`
 	BidangIndustri  string     `json:"bidang_industri"`
 	LokasiKerja     string     `json:"lokasi_kerja"`
 	GajiRange       string     `json:"gaji_range"`
+	GajiMin         int64      `json:"gaji_min"`
+	GajiMax         int64      `json:"gaji_max"`
 	TanggalMulai    time.Time  `json:"tanggal_mulai"`
 	TanggalSelesai  *time.Time `json:"tanggal_selesai"`
 	StatusPekerjaan string     `json:"status_pekerjaan"`
 	Deskripsi       string     `json:"deskripsi"`
+}
+
+type SoftDeletePekerjaan struct {
+	ID        primitive.ObjectID `bson:"_id,omitempty" json:"id,omitempty"`
+	IsDelete  bool               `bson:"is_delete" json:"is_delete"`
+	DeletedBy *string            `bson:"deleted_by,omitempty" json:"deleted_by,omitempty"`
+	DeletedAt *time.Time         `bson:"deleted_at,omitempty" json:"deleted_at,omitempty"`
+}
+
+type HardDeletePekerjaan struct {
+	ID primitive.ObjectID `bson:"_id,omitempty" json:"id,omitempty"`
+}
+
+type RestorePekerjaan struct {
+	ID        primitive.ObjectID `bson:"_id,omitempty" json:"id,omitempty"`
+	IsDelete  bool               `bson:"is_delete" json:"is_delete"`
+	DeletedAt *time.Time         `bson:"deleted_at,omitempty" json:"deleted_at,omitempty"`
+	DeletedBy *string            `bson:"deleted_by,omitempty" json:"deleted_by,omitempty"`
 }

@@ -3,413 +3,271 @@ package service
 import (
 	"alumni/app/models"
 	"alumni/app/repository"
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 )
 
-func GetAllPekerjaan(c *fiber.Ctx) error {
-	data, err := repository.GetAllPekerjaan()
+type PekerjaanService struct {
+	Repo *repository.PekerjaanRepository
+}
+
+// Constructor
+func NewPekerjaanService(repo *repository.PekerjaanRepository) *PekerjaanService {
+	return &PekerjaanService{Repo: repo}
+}
+
+// ------------------ CRUD ----------------------------------
+
+func (s *PekerjaanService) GetAllPekerjaan(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	data, err := s.Repo.GetAllPekerjaan(ctx)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Gagal mengambil data"})
 	}
 	return c.JSON(data)
 }
 
-func GetPekerjaanByID(c *fiber.Ctx) error {
-	// Ambil param ID
-	idParam := c.Params("id")
-	id, err := strconv.Atoi(idParam)
-	if err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "ID tidak valid"})
-	}
+func (s *PekerjaanService) GetPekerjaanByID(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
-	// Panggil repository
-	data, err := repository.GetPekerjaanByID(id)
+	id := c.Params("id")
+	data, err := s.Repo.GetPekerjaanByID(ctx, id)
 	if err != nil {
 		return c.Status(404).JSON(fiber.Map{"error": "Pekerjaan tidak ditemukan"})
 	}
 	return c.JSON(data)
 }
 
-func GetPekerjaanByAlumniID(c *fiber.Ctx) error {
-	alumniParam := c.Params("alumni_id")
-	alumniID, err := strconv.Atoi(alumniParam)
-	if err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Alumni ID tidak valid"})
-	}
+func (s *PekerjaanService) GetPekerjaanByAlumniID(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
-	data, err := repository.GetPekerjaanByAlumniID(alumniID)
+	alumniID := c.Params("alumni_id")
+	data, err := s.Repo.GetPekerjaanByAlumniID(ctx, alumniID)
 	if err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Gagal mengambil data"})
 	}
 	return c.JSON(data)
 }
 
-func CreatePekerjaan(c *fiber.Ctx) error {
-	var req models.CreatePekerjaanRequest
+func (s *PekerjaanService) CreatePekerjaan(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
+	var req models.CreatePekerjaanRequest
 	if err := c.BodyParser(&req); err != nil {
-		fmt.Println("[DEBUG] BodyParser error:", err)
 		return c.Status(400).JSON(fiber.Map{"error": "Request tidak valid"})
 	}
 
-	fmt.Printf("[DEBUG] Request Pekerjaan diterima: %+v\n", req)
-
-	id, err := repository.CreatePekerjaan(req)
+	data, err := s.Repo.CreatePekerjaan(ctx, req)
 	if err != nil {
-		fmt.Println("[DEBUG] DB error:", err)
 		return c.Status(500).JSON(fiber.Map{"error": "Gagal menambahkan pekerjaan"})
 	}
-
-	fmt.Println("[DEBUG] Pekerjaan berhasil dibuat dengan ID:", id)
-
 	return c.Status(201).JSON(fiber.Map{
-		"success": true,
-		"id":      id,
-	})
-}
-
-func UpdatePekerjaan(c *fiber.Ctx) error {
-	idParam := c.Params("id")
-	id, err := strconv.Atoi(idParam)
-	if err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "ID tidak valid"})
-	}
-
-	var req models.CreatePekerjaanRequest
-	if err := c.BodyParser(&req); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Request tidak valid"})
-	}
-	rows, err := repository.UpdatePekerjaan(id, req)
-	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Gagal update data"})
-	}
-	if rows == 0 {
-		return c.Status(404).JSON(fiber.Map{"error": "Pekerjaan tidak ditemukan"})
-	}
-	return c.JSON(fiber.Map{"success": true})
-}
-
-func DeletePekerjaan(c *fiber.Ctx) error {
-	idParam := c.Params("id")
-	id, err := strconv.Atoi(idParam)
-	if err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "ID tidak valid"})
-	}
-
-	rows, err := repository.DeletePekerjaan(id)
-	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Gagal menghapus data"})
-	}
-	if rows == 0 {
-		return c.Status(404).JSON(fiber.Map{"error": "Pekerjaan tidak ditemukan"})
-	}
-	return c.JSON(fiber.Map{"success": true})
-}
-
-func GetPekerjaanPagination(c *fiber.Ctx) error {
-    page, _ := strconv.Atoi(c.Query("page", "1"))
-    limitStr := c.Query("limit", "")
-    sortBy := c.Query("sortBy", "id")
-    order := c.Query("order", "asc")
-    search := c.Query("search", "")
-
-    // default: no limit
-    limit := -1
-    if limitStr != "" {
-        limit, _ = strconv.Atoi(limitStr)
-    }
-
-    offset := 0
-    if limit > 0 {
-        offset = (page - 1) * limit
-    }
-
-    // whitelist untuk keamanan
-    allowedSort := map[string]bool{
-        "id": true, "nama_perusahaan": true, "posisi_jabatan": true,
-        "bidang_industri": true, "lokasi_kerja": true, "gaji_range": true,
-        "tanggal_mulai_kerja": true, "status_pekerjaan": true,
-    }
-    if !allowedSort[sortBy] {
-        sortBy = "id"
-    }
-    if strings.ToLower(order) != "desc" {
-        order = "asc"
-    }
-
-    pekerjaan, err := repository.GetPekerjaanRepo(search, sortBy, order, limit, offset)
-    if err != nil {
-        return c.Status(500).JSON(fiber.Map{"error": err.Error()})
-    }
-
-    total, _ := repository.CountPekerjaanRepo(search)
-    pages := 1
-    if limit > 0 {
-        pages = (total + limit - 1) / limit
-    }
-
-    response := models.PekerjaanResponse{
-        Data: pekerjaan,
-        Meta: models.MetaInfo{
-            Page:   page,
-            Limit:  limit,
-            Total:  total,
-            Pages:  pages,
-            SortBy: sortBy,
-            Order:  order,
-            Search: search,
-        },
-    }
-
-    return c.JSON(response)
-}
-
-func SoftDeletePekerjaanUser(c *fiber.Ctx) error {
-	idStr := c.Params("id")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "ID tidak valid",
-		})
-	}
-
-	userIDVal := c.Locals("user_id")
-	roleVal := c.Locals("role")
-
-	if userIDVal == nil || roleVal == nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
-			"error": "Unauthorized: user_id atau role tidak ditemukan di context",
-		})
-	}
-
-	var userID int
-	switch v := userIDVal.(type) {
-	case int:
-		userID = v
-	case float64:
-		userID = int(v)
-	case string:
-		userID, err = strconv.Atoi(v)
-		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Gagal mengonversi user_id dari token",
-			})
-		}
-	default:
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Tipe data user_id tidak dikenali",
-		})
-	}
-
-	role, ok := roleVal.(string)
-	if !ok {
-		role = fmt.Sprintf("%v", roleVal)
-	}
-
-	// --- Jalankan logika soft delete ---
-	err = SoftDeletePekerjaan(role, id, userID)
-	if err != nil {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
-			"error": err.Error(),
-		})
-	}
-
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"message": "Pekerjaan berhasil dihapus (soft delete)",
-	})
-}
-
-func SoftDeletePekerjaan(role string, pekerjaanID, userID int) error {
-	if role == "admin" {
-		return repository.SoftDeleteByAdmin(pekerjaanID, userID)
-	}
-
-	rows, err := repository.SoftDeleteByUser(pekerjaanID, userID)
-	if err != nil {
-		return err
-	}
-	if rows == 0 {
-		return fmt.Errorf("anda tidak memiliki izin untuk menghapus pekerjaan ini atau data sudah dihapus")
-	}
-	return nil
-}
-
-func HardDeletePekerjaan(c *fiber.Ctx) error {
-	idStr := c.Params("id")
-	id, err := strconv.Atoi(idStr)
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "ID tidak valid",
-		})
-	}
-
-	userIDVal := c.Locals("user_id")
-	roleVal := c.Locals("role")
-
-	if userIDVal == nil || roleVal == nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
-			"error": "Unauthorized: user_id atau role tidak ditemukan di context",
-		})
-	}
-
-	var userID int
-	switch v := userIDVal.(type) {
-	case int:
-		userID = v
-	case float64:
-		userID = int(v)
-	case string:
-		userID, err = strconv.Atoi(v)
-		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-				"error": "Gagal mengonversi user_id dari token",
-			})
-		}
-	default:
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Tipe data user_id tidak dikenali",
-		})
-	}
-
-	role, ok := roleVal.(string)
-	if !ok {
-		role = fmt.Sprintf("%v", roleVal)
-	}
-
-	// --- Jalankan logika hard delete ---
-	err = HardDeleteLogic(role, id, userID)
-	if err != nil {
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
-			"error": err.Error(),
-		})
-	}
-
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"message": "Pekerjaan berhasil dihapus secara permanen (hard delete)",
-	})
-}
-
-func HardDeleteLogic(role string, pekerjaanID, userID int) error {
-	if role == "admin" {
-		return repository.HardDeleteByAdmin(pekerjaanID)
-	}
-
-	rows, err := repository.HardDeleteByUser(pekerjaanID, userID)
-	if err != nil {
-		return err
-	}
-	if rows == 0 {
-		return fmt.Errorf("anda tidak memiliki izin untuk menghapus pekerjaan ini atau data tidak ditemukan")
-	}
-	return nil
-}
-
-func GetDeletePekerjaan(c *fiber.Ctx) error {
-	roleVal := c.Locals("role")
-	userIDVal := c.Locals("user_id")
-
-	if roleVal == nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
-			"error": "Unauthorized: role tidak ditemukan",
-		})
-	}
-
-	role := fmt.Sprintf("%v", roleVal)
-	var userID int
-	if userIDVal != nil {
-		switch v := userIDVal.(type) {
-		case int:
-			userID = v
-		case float64:
-			userID = int(v)
-		case string:
-			idConv, _ := strconv.Atoi(v)
-			userID = idConv
-		}
-	}
-
-	var data []models.Pekerjaan
-	var err error
-
-	if role == "admin" {
-		data, err = repository.GetDeletePekerjaanAdmin()
-	} else {
-		data, err = repository.GetDeletePekerjaanUser(userID)
-	}
-
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": err.Error(),
-		})
-	}
-
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
 		"success": true,
 		"data":    data,
 	})
 }
 
+func (s *PekerjaanService) UpdatePekerjaan(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
-func RestorePekerjaanUser(c *fiber.Ctx) error {
-    idStr := c.Params("id")
-    id, err := strconv.Atoi(idStr)
-    if err != nil {
-        return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-            "error": "ID tidak valid",
-        })
-    }
+	id := c.Params("id")
 
-    UserIDVal := c.Locals("user_id")
-    roleVal := c.Locals("role")
+	var req models.CreatePekerjaanRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "Request tidak valid"})
+	}
 
-    if UserIDVal == nil || roleVal == nil {
-        return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
-            "error" : "user_id atau role tidak ditemukan",
-        })
-    }
+	err := s.Repo.UpdatePekerjaan(ctx, id, req)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": "Gagal memperbarui data"})
+	}
 
-        userID, ok := UserIDVal.(int)
-    if !ok {
-        return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-            "error": "Format user_id tidak valid",
-        })
-    }
-
-    role, ok := roleVal.(string)
-    if !ok {
-        return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-            "error": "Format role tidak valid",
-        })
-    }
-
-    err = RestorePekerjaan(role, id, userID)
-    if err != nil {
-        return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
-            "error": err.Error(),
-        })
-    }
-
-    return c.Status(fiber.StatusOK).JSON(fiber.Map{
-        "message": "Pekerjaan berhasil direstore",
-    })
+	return c.JSON(fiber.Map{"success": true})
 }
 
-func RestorePekerjaan(role string, pekerjaanID, userID int) error {
-    if role == "admin" {
-        return repository.RestoreByAdmin(pekerjaanID, userID)
-    } else {
-        rows, err := repository.RestoreByUser(pekerjaanID, userID)
-        if err != nil {
-            return err
-        }
-        if rows == 0 {
-            return fmt.Errorf("anda tidak memiliki izin untuk merestore pekerjaan ini atau data sudah aktif")
-        }
-    }
-    return nil
+func (s *PekerjaanService) DeletePekerjaan(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	id := c.Params("id")
+	err := s.Repo.DeletePekerjaan(ctx, id)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": "Gagal menghapus data"})
+	}
+	return c.JSON(fiber.Map{"success": true})
 }
 
+// ------------------ PAGINATION -----------------------------
+
+func (s *PekerjaanService) GetPekerjaanPagination(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	page, _ := strconv.Atoi(c.Query("page", "1"))
+	limitStr := c.Query("limit", "10")
+	sortBy := c.Query("sortBy", "created_at")
+	order := c.Query("order", "asc")
+	search := c.Query("search", "")
+
+	limit, _ := strconv.ParseInt(limitStr, 10, 64)
+	if limit <= 0 {
+		limit = 10
+	}
+	offset := int64((page - 1) * int(limit))
+
+	allowedSort := map[string]bool{
+		"nama_perusahaan": true,
+		"posisi_jabatan":  true,
+		"bidang_industri": true,
+		"lokasi_kerja":    true,
+		"created_at":      true,
+	}
+	if !allowedSort[sortBy] {
+		sortBy = "created_at"
+	}
+
+	if strings.ToLower(order) != "desc" {
+		order = "asc"
+	}
+
+	data, err := s.Repo.GetPekerjaanRepo(ctx, search, sortBy, order, limit, offset)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+
+	total, _ := s.Repo.CountPekerjaanRepo(ctx, search)
+	pages := int((total + limit - 1) / limit)
+
+	response := models.PekerjaanResponse{
+		Data: data,
+		Meta: models.MetaInfo{
+			Page:   page,
+			Limit:  int(limit),
+			Total:  int(total),
+			Pages:  pages,
+			SortBy: sortBy,
+			Order:  order,
+			Search: search,
+		},
+	}
+	return c.JSON(response)
+}
+
+// ------------------ SOFT DELETE -----------------------------
+
+func (s *PekerjaanService) SoftDeletePekerjaanUser(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	id := c.Params("id")
+
+	userIDVal := c.Locals("user_id")
+	roleVal := c.Locals("role")
+
+	if userIDVal == nil || roleVal == nil {
+		return c.Status(401).JSON(fiber.Map{"error": "Unauthorized"})
+	}
+
+	userID := fmt.Sprintf("%v", userIDVal)
+	role := fmt.Sprintf("%v", roleVal)
+
+	var err error
+	if role == "admin" {
+		err = s.Repo.SoftDeleteByAdmin(ctx, id, userID)
+	} else {
+		err = s.Repo.SoftDeleteByUser(ctx, id, userID)
+	}
+
+	if err != nil {
+		return c.Status(403).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"message": "Soft delete berhasil"})
+}
+
+// ------------------ HARD DELETE -----------------------------
+
+func (s *PekerjaanService) HardDeletePekerjaan(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	id := c.Params("id")
+	userIDVal := c.Locals("user_id")
+	roleVal := c.Locals("role")
+
+	if userIDVal == nil || roleVal == nil {
+		return c.Status(401).JSON(fiber.Map{"error": "Unauthorized"})
+	}
+
+	userID := fmt.Sprintf("%v", userIDVal)
+	role := fmt.Sprintf("%v", roleVal)
+
+	var err error
+	if role == "admin" {
+		err = s.Repo.HardDeleteByAdmin(ctx, id)
+	} else {
+		err = s.Repo.HardDeleteByUser(ctx, id, userID)
+	}
+
+	if err != nil {
+		return c.Status(403).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"message": "Hard delete berhasil"})
+}
+
+// ------------------ GET DELETED -----------------------------
+
+func (s *PekerjaanService) GetDeletePekerjaan(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	role := fmt.Sprintf("%v", c.Locals("role"))
+	userID := fmt.Sprintf("%v", c.Locals("user_id"))
+
+	var data []models.Pekerjaan
+	var err error
+
+	if role == "admin" {
+		data, err = s.Repo.GetDeletePekerjaanAdmin(ctx)
+	} else {
+		data, err = s.Repo.GetDeletePekerjaanUser(ctx, userID)
+	}
+
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"success": true, "data": data})
+}
+
+// ------------------ RESTORE -----------------------------
+
+func (s *PekerjaanService) RestorePekerjaanUser(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	id := c.Params("id")
+	role := fmt.Sprintf("%v", c.Locals("role"))
+	userID := fmt.Sprintf("%v", c.Locals("user_id"))
+
+	var err error
+	if role == "admin" {
+		err = s.Repo.RestoreByAdmin(ctx, id)
+	} else {
+		err = s.Repo.RestoreByUser(ctx, id, userID)
+	}
+
+	if err != nil {
+		return c.Status(403).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(fiber.Map{"message": "Pekerjaan berhasil direstore"})
+}

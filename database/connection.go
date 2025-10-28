@@ -1,26 +1,46 @@
 package database
 
 import (
-    "database/sql"
+    "context"
     "fmt"
     "log"
-    _ "github.com/lib/pq"
+    "os"
+    "time"
+
+    "go.mongodb.org/mongo-driver/mongo"
+    "go.mongodb.org/mongo-driver/mongo/options"
 )
 
-var DB *sql.DB
+var MongoDB *mongo.Database
 
-func ConnectDB() {
-    var err error
-    dsn := "host=localhost user=postgres password=12345678 dbname=Alumni port=5432 sslmode=disable"
+// ConnectMongoDB — inisialisasi koneksi MongoDB
+func ConnectMongoDB() {
+    uri := os.Getenv("MONGODB_URI")
+    dbName := os.Getenv("DATABASE_NAME")
 
-    DB, err = sql.Open("postgres", dsn)
+    if uri == "" || dbName == "" {
+        log.Fatal("❌ MONGODB_URI atau DATABASE_NAME belum diset di file .env")
+    }
+
+    // Set opsi koneksi
+    clientOptions := options.Client().
+        ApplyURI(uri).
+        SetMaxPoolSize(25)
+
+    // Koneksi ke MongoDB
+    ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancel()
+
+    client, err := mongo.Connect(ctx, clientOptions)
     if err != nil {
-        log.Fatal("Gagal koneksi ke database:", err)
+        log.Fatalf("❌ Gagal konek ke MongoDB: %v", err)
     }
 
-    if err = DB.Ping(); err != nil {
-        log.Fatal("Gagal ping database:", err)
+    // Ping untuk pastikan koneksi aktif
+    if err := client.Ping(ctx, nil); err != nil {
+        log.Fatalf("❌ Tidak bisa ping ke MongoDB: %v", err)
     }
 
-    fmt.Println("✅ Berhasil terhubung ke database PostgreSQL")
+    MongoDB = client.Database(dbName)
+    fmt.Println("✅ Berhasil terhubung ke MongoDB →", dbName)
 }

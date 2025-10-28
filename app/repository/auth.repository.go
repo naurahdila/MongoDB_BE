@@ -1,48 +1,78 @@
 package repository
 
 import (
-	"alumni/database"
 	"alumni/app/models"
-	"database/sql"
+	"alumni/database"
+	"context"
+	"errors"
+	"time"
+
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
-func GetUserByUsername(username string) (models.User, error) {
+type UserRepository struct{}
+
+// Constructor opsional (kalau mau pakai dependency injection)
+func NewUserRepository() *UserRepository {
+	return &UserRepository{}
+}
+
+// ==========================================================
+// GET USER BY USERNAME
+// ==========================================================
+func (r *UserRepository) GetUserByUsername(ctx context.Context, username string) (*models.User, error) {
 	var user models.User
-	row := database.DB.QueryRow(
-		"SELECT id, username, email, password_hash, role FROM users WHERE username=$1",
-		username,
-	)
-	err := row.Scan(&user.ID, &user.Username, &user.Email, &user.Password, &user.Role)
-	if err == sql.ErrNoRows {
-		return user, nil // biar bisa dicek di service
+	err := database.MongoDB.Collection("users").
+		FindOne(ctx, bson.M{"username": username}).
+		Decode(&user)
+
+	if err != nil {
+		// Kalau user tidak ditemukan, return nil agar bisa dicek di service
+		return nil, nil
 	}
-	return user, err
+
+	return &user, nil
 }
 
-func GetUserByID(id int) (*models.User, error) {
-    var u models.User
-    err := database.DB.QueryRow(
-        `SELECT id, username, email, password_hash FROM users WHERE id=$1`, id,
-    ).Scan(&u.ID, &u.Username, &u.Email, &u.Password)
+// ==========================================================
+// GET USER BY ID
+// ==========================================================
+func (r *UserRepository) GetUserByID(ctx context.Context, id string) (*models.User, error) {
+	var user models.User
+	objID, err := primitive.ObjectIDFromHex(id)
+	if err != nil {
+		return nil, errors.New("ID tidak valid")
+	}
 
-    if err != nil {
-        return nil, err
-    }
-    return &u, nil
+	err = database.MongoDB.Collection("users").
+		FindOne(ctx, bson.M{"_id": objID}).
+		Decode(&user)
+	if err != nil {
+		return nil, err
+	}
+
+	return &user, nil
 }
 
-func CreateUser(user *models.User) error {
-	query := `
-		INSERT INTO users (username, email, password, role, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, NOW(), NOW())
-		RETURNING id
-	`
+// ==========================================================
+// CREATE USER
+// ==========================================================
+func (r *UserRepository) CreateUser(ctx context.Context, user *models.User) (string, error) {
+	data := bson.M{
+		"username":  user.Username,
+		"email":     user.Email,
+		"password":  user.Password,
+		"role":      user.Role,
+		"created_at": time.Now(),
+		"updated_at": time.Now(),
+	}
 
-	return database.DB.QueryRow(
-		query,
-		user.Username,
-		user.Email,
-		user.Password,
-		user.Role,
-	).Scan(&user.ID)
+	result, err := database.MongoDB.Collection("users").InsertOne(ctx, data)
+	if err != nil {
+		return "", err
+	}
+
+	id := result.InsertedID.(primitive.ObjectID).Hex()
+	return id, nil
 }

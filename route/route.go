@@ -1,63 +1,61 @@
 package route
 
 import (
+	"alumni/app/repository"
 	"alumni/app/service"
+	"alumni/database"
 	"alumni/middleware"
+
 	"github.com/gofiber/fiber/v2"
 )
 
 func SetupRoutes(app *fiber.App) {
-	// =======================
-	// Middleware global
-	// =======================
 	app.Use(middleware.Logger())
 
-	// =======================
-	// Auth routes (public)
-	// =======================
+	alumniRepo := repository.NewAlumniRepository(database.MongoDB)
+	alumniService := service.NewAlumniService(alumniRepo)
+
+	pekerjaanRepo := repository.NewPekerjaanRepository(database.MongoDB)
+	pekerjaanService := service.NewPekerjaanService(pekerjaanRepo)
+
+	userRepo := repository.NewUserRepository()
+	Service := service.NewAuthService(userRepo)
+
 	auth := app.Group("/auth")
-	auth.Post("/login", service.Login)
+	auth.Post("/login", Service.Login)
 	auth.Post("/register", service.Register)
 
-	// =======================
-	// Alumni routes (login required)
-	// =======================
 	alumni := app.Group("/alumni", middleware.AuthMiddleware())
 
-	// GET → User & Admin
-	alumni.Get("/", service.GetAllAlumni)
-	alumni.Get("/jumlah", service.Jumlah)
-	alumni.Get("/:id", service.GetAlumniByID)
+	alumni.Get("/", alumniService.GetAllAlumni)
+	alumni.Get("/jumlah", alumniService.Jumlah)
+	alumni.Get("/:id", alumniService.GetAlumniByID)
 
-	// POST, PUT, DELETE → Admin only
-	alumni.Post("/", middleware.AdminOnly(), service.CreateAlumni)
-	alumni.Put("/:id", middleware.AdminOnly(), service.UpdateAlumni)
-	alumni.Delete("/:id", middleware.AdminOnly(), service.DeleteAlumni)
+	alumni.Post("/", middleware.AdminOnly(), alumniService.CreateAlumni)
+	alumni.Put("/:id", middleware.AdminOnly(), alumniService.UpdateAlumni)
+	alumni.Delete("/:id", middleware.AdminOnly(), alumniService.DeleteAlumni)
 
-	// =======================
-	// Pekerjaan routes (login required)
-	// =======================
 	pekerjaan := app.Group("/pekerjaan", middleware.AuthMiddleware())
 
-	// GET → User & Admin
-	pekerjaan.Get("/trash", service.GetDeletePekerjaan)
+	pekerjaan.Get("/", pekerjaanService.GetAllPekerjaan)
+	pekerjaan.Get("/trash", pekerjaanService.GetDeletePekerjaan)
+	pekerjaan.Get("/:id", pekerjaanService.GetPekerjaanByID)
+	pekerjaan.Get("/alumni/:alumni_id", pekerjaanService.GetPekerjaanByAlumniID)
 
-	pekerjaan.Get("/", service.GetAllPekerjaan)
-	pekerjaan.Get("/:id", service.GetPekerjaanByID)
-	pekerjaan.Get("/alumni/:alumni_id", service.GetPekerjaanByAlumniID)
+	pekerjaan.Post("/", middleware.AdminOnly(), pekerjaanService.CreatePekerjaan)
+	pekerjaan.Put("/:id", middleware.AdminOnly(), pekerjaanService.UpdatePekerjaan)
+	pekerjaan.Delete("/:id", middleware.AdminOnly(), pekerjaanService.DeletePekerjaan)
 
-	// POST, PUT, DELETE → Admin only
-	pekerjaan.Post("/", middleware.AdminOnly(), service.CreatePekerjaan)
-	pekerjaan.Put("/:id", middleware.AdminOnly(), service.UpdatePekerjaan)
-	pekerjaan.Delete("/:id", middleware.AdminOnly(), service.DeletePekerjaan)
+	pekerjaan.Delete("/:id/soft", pekerjaanService.SoftDeletePekerjaanUser)
+	pekerjaan.Put("/:id/restore", pekerjaanService.RestorePekerjaanUser)
+	pekerjaan.Delete("/:id/hard", pekerjaanService.HardDeletePekerjaan)
 
-	pekerjaan.Delete("/:id/soft", service.SoftDeletePekerjaanUser)
-	pekerjaan.Put("/:id/restore", service.RestorePekerjaanUser)
-	pekerjaan.Delete("/:id/hard", service.HardDeletePekerjaan)
-
+	// =======================
+	// Report routes
+	// =======================
 	report := app.Group("/report", middleware.AuthMiddleware())
-	report.Get("/alumni-by-gaji", service.GetAlumniByGajiRange)
-	report.Get("/alumni", service.GetAlumniPagination)
-	report.Get("/pekerjaan", service.GetPekerjaanPagination)
-	report.Get("/alumnitwojobs",service.GetTwoJobs)
+	report.Get("/alumni-by-gaji", alumniService.GetAlumniByGajiRange)
+	report.Get("/alumni", alumniService.GetAlumniPagination)
+	report.Get("/pekerjaan", pekerjaanService.GetPekerjaanPagination)
+	report.Get("/alumnitwojobs", alumniService.GetTwoJobs)
 }

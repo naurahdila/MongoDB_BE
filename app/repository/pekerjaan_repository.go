@@ -2,319 +2,310 @@ package repository
 
 import (
 	"alumni/app/models"
-	"alumni/database"
-	"database/sql"
-	"fmt"
+	"context"
+	"errors"
 	"time"
 
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
-// Ambil semua pekerjaan
-func GetAllPekerjaan() ([]models.Pekerjaan, error) {
-	rows, err := database.DB.Query(`
-        SELECT id, alumni_id, nama_perusahaan, posisi_jabatan, bidang_industri, 
-               lokasi_kerja, gaji_range, tanggal_mulai_kerja, tanggal_selesai_kerja, 
-               status_pekerjaan, deskripsi, created_at, updated_at 
-        FROM pekerjaan_alumni
-		WHERE is_delete = false`)
+type PekerjaanRepository struct {
+	Collection *mongo.Collection
+}
+
+func NewPekerjaanRepository(db *mongo.Database) *PekerjaanRepository {
+	return &PekerjaanRepository{
+		Collection: db.Collection("pekerjaan_alumni"),
+	}
+}
+
+
+func (r *PekerjaanRepository) GetAllPekerjaan(ctx context.Context) ([]models.Pekerjaan, error) {
+	cursor, err := r.Collection.Find(ctx, bson.M{"is_delete": false})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer cursor.Close(ctx)
 
 	var result []models.Pekerjaan
-	for rows.Next() {
-		var p models.Pekerjaan
-		if err := rows.Scan(&p.ID, &p.AlumniID, &p.NamaPerusahaan, &p.Posisi,
-			&p.BidangIndustri, &p.LokasiKerja, &p.GajiRange, &p.TanggalMulai,
-			&p.TanggalSelesai, &p.StatusPekerjaan, &p.Deskripsi,
-			&p.CreatedAt, &p.UpdatedAt); err != nil {
-			return nil, err
-		}
-		result = append(result, p)
+	if err := cursor.All(ctx, &result); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
 
-// Ambil pekerjaan by ID
-func GetPekerjaanByID(id int) (models.Pekerjaan, error) {
+func (r *PekerjaanRepository) GetPekerjaanByID(ctx context.Context, id string) (*models.Pekerjaan, error) {
+	objID, err := primitive.ObjectIDFromHex(id)
+	if err != nil {
+		return nil, errors.New("invalid id format")
+	}
 	var p models.Pekerjaan
-	row := database.DB.QueryRow(`
-        SELECT id, alumni_id, nama_perusahaan, posisi_jabatan, bidang_industri, 
-               lokasi_kerja, gaji_range, tanggal_mulai_kerja, tanggal_selesai_kerja, 
-               status_pekerjaan, deskripsi_pekerjaan, created_at, updated_at 
-        FROM pekerjaan_alumni WHERE id=$1 AND is_delete = false`, id)
-
-	err := row.Scan(&p.ID, &p.AlumniID, &p.NamaPerusahaan, &p.Posisi,
-		&p.BidangIndustri, &p.LokasiKerja, &p.GajiRange, &p.TanggalMulai,
-		&p.TanggalSelesai, &p.StatusPekerjaan, &p.Deskripsi,
-		&p.CreatedAt, &p.UpdatedAt)
-
-	return p, err
+	err = r.Collection.FindOne(ctx, bson.M{"_id": objID, "is_delete": false}).Decode(&p)
+	if err == mongo.ErrNoDocuments {
+		return nil, nil
+	}
+	return &p, err
 }
 
-// Ambil pekerjaan berdasarkan alumni_id
-func GetPekerjaanByAlumniID(alumniID int) ([]models.Pekerjaan, error) {
-	rows, err := database.DB.Query(`
-        SELECT id, alumni_id, nama_perusahaan, posisi_jabatan, bidang_industri, 
-               lokasi_kerja, gaji_range, tanggal_mulai_kerja, tanggal_selesai_kerja, 
-               status_pekerjaan, deskripsi_pekerjaan, created_at, updated_at 
-        FROM pekerjaan_alumni WHERE alumni_id=$1`, alumniID)
+func (r *PekerjaanRepository) GetPekerjaanByAlumniID(ctx context.Context, alumniID string) ([]models.Pekerjaan, error) {
+	alumniObj, err := primitive.ObjectIDFromHex(alumniID)
+	if err != nil {
+		return nil, errors.New("invalid alumni id")
+	}
+
+	cursor, err := r.Collection.Find(ctx, bson.M{"alumni_id": alumniObj, "is_delete": false})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer cursor.Close(ctx)
 
 	var result []models.Pekerjaan
-	for rows.Next() {
-		var p models.Pekerjaan
-		if err := rows.Scan(&p.ID, &p.AlumniID, &p.NamaPerusahaan, &p.Posisi,
-			&p.BidangIndustri, &p.LokasiKerja, &p.GajiRange, &p.TanggalMulai,
-			&p.TanggalSelesai, &p.StatusPekerjaan, &p.Deskripsi,
-			&p.CreatedAt, &p.UpdatedAt); err != nil {
-			return nil, err
-		}
-		result = append(result, p)
+	if err := cursor.All(ctx, &result); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
 
-func CreatePekerjaan(req models.CreatePekerjaanRequest) (int, error) {
-	var id int
-	err := database.DB.QueryRow(`
-        INSERT INTO pekerjaan_alumni 
-        (alumni_id, nama_perusahaan, posisi_jabatan, bidang_industri, lokasi_kerja, 
-         gaji_range, tanggal_mulai_kerja, tanggal_selesai_kerja, status_pekerjaan, deskripsi_pekerjaan, created_at, updated_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, NOW(), NOW()) RETURNING id`,
-		req.AlumniID, req.NamaPerusahaan, req.Posisi, req.BidangIndustri,
-		req.LokasiKerja, req.GajiRange, req.TanggalMulai, req.TanggalSelesai,
-		req.StatusPekerjaan, req.Deskripsi).Scan(&id)
-	return id, err
-}
-
-// UPDATE pekerjaan
-func UpdatePekerjaan(id int, req models.CreatePekerjaanRequest) (int64, error) {
-	result, err := database.DB.Exec(`
-        UPDATE pekerjaan_alumni SET 
-            alumni_id=$1, nama_perusahaan=$2, posisi_jabatan=$3, bidang_industri=$4, 
-            lokasi_kerja=$5, gaji_range=$6, tanggal_mulai_kerja=$7, tanggal_selesai_kerja=$8, 
-            status_pekerjaan=$9, deskripsi_pekerjaan=$10, updated_at=NOW()
-        WHERE id=$11`,
-		req.AlumniID, req.NamaPerusahaan, req.Posisi, req.BidangIndustri,
-		req.LokasiKerja, req.GajiRange, req.TanggalMulai, req.TanggalSelesai,
-		req.StatusPekerjaan, req.Deskripsi, id)
-
+func (r *PekerjaanRepository) CreatePekerjaan(ctx context.Context, req models.CreatePekerjaanRequest) (*models.Pekerjaan, error) {
+	alumniObj, err := primitive.ObjectIDFromHex(req.AlumniID)
 	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-// DELETE pekerjaan
-func DeletePekerjaan(id int) (int64, error) {
-	result, err := database.DB.Exec(`DELETE FROM pekerjaan_alumni WHERE id=$1`, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func GetPekerjaanRepo(search, sortBy, order string, limit, offset int) ([]models.Pekerjaan, error) {
-	baseQuery := fmt.Sprintf(`
-        SELECT id, alumni_id, nama_perusahaan, posisi_jabatan, bidang_industri, 
-               lokasi_kerja, gaji_range, tanggal_mulai_kerja, tanggal_selesai_kerja, 
-               status_pekerjaan, deskripsi_pekerjaan, created_at, updated_at
-        FROM pekerjaan_alumni
-        WHERE nama_perusahaan ILIKE $1 
-           OR posisi_jabatan ILIKE $1 
-           OR bidang_industri ILIKE $1
-        ORDER BY %s %s
-    `, sortBy, order)
-
-	var rows *sql.Rows
-	var err error
-
-	if limit > 0 {
-		rows, err = database.DB.Query(baseQuery+` LIMIT $2 OFFSET $3`, "%"+search+"%", limit, offset)
-	} else {
-		rows, err = database.DB.Query(baseQuery, "%"+search+"%")
+		return nil, errors.New("invalid alumni id")
 	}
 
+	newData := models.Pekerjaan{
+		ID:              primitive.NewObjectID(),
+		AlumniID:        alumniObj,
+		NamaPerusahaan:  req.NamaPerusahaan,
+		Posisi:          req.Posisi,
+		BidangIndustri:  req.BidangIndustri,
+		LokasiKerja:     req.LokasiKerja,
+		GajiRange:       req.GajiRange,
+		GajiMin:         req.GajiMin,
+		GajiMax:         req.GajiMax,
+		TanggalMulai:    req.TanggalMulai,
+		TanggalSelesai:  req.TanggalSelesai,
+		StatusPekerjaan: req.StatusPekerjaan,
+		Deskripsi:       req.Deskripsi,
+		IsDelete:        false,
+		CreatedAt:       time.Now(),
+		UpdatedAt:       time.Now(),
+	}
+
+	_, err = r.Collection.InsertOne(ctx, newData)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	return &newData, nil
+}
+
+func (r *PekerjaanRepository) UpdatePekerjaan(ctx context.Context, id string, req models.CreatePekerjaanRequest) error {
+	objID, err := primitive.ObjectIDFromHex(id)
+	if err != nil {
+		return errors.New("invalid id format")
+	}
+
+	update := bson.M{
+		"$set": bson.M{
+			"nama_perusahaan":  req.NamaPerusahaan,
+			"posisi_jabatan":   req.Posisi,
+			"bidang_industri":  req.BidangIndustri,
+			"lokasi_kerja":     req.LokasiKerja,
+			"gaji_range":       req.GajiRange,
+			"gaji_min":         req.GajiMin,
+			"gaji_max":         req.GajiMax,
+			"tanggal_mulai":    req.TanggalMulai,
+			"tanggal_selesai":  req.TanggalSelesai,
+			"status_pekerjaan": req.StatusPekerjaan,
+			"deskripsi":        req.Deskripsi,
+			"updated_at":       time.Now(),
+		},
+	}
+
+	_, err = r.Collection.UpdateByID(ctx, objID, update)
+	return err
+}
+
+// DeletePekerjaan (hapus permanen)
+func (r *PekerjaanRepository) DeletePekerjaan(ctx context.Context, id string) error {
+	objID, err := primitive.ObjectIDFromHex(id)
+	if err != nil {
+		return errors.New("invalid id format")
+	}
+	_, err = r.Collection.DeleteOne(ctx, bson.M{"_id": objID})
+	return err
+}
+
+// ------------------- SEARCH & PAGINATION ------------------------
+
+func (r *PekerjaanRepository) GetPekerjaanRepo(ctx context.Context, search, sortBy, order string, limit, offset int64) ([]models.Pekerjaan, error) {
+	filter := bson.M{
+		"$and": []bson.M{
+			{"is_delete": false},
+			{
+				"$or": []bson.M{
+					{"nama_perusahaan": bson.M{"$regex": search, "$options": "i"}},
+					{"posisi_jabatan": bson.M{"$regex": search, "$options": "i"}},
+					{"bidang_industri": bson.M{"$regex": search, "$options": "i"}},
+				},
+			},
+		},
+	}
+
+	sortDir := 1
+	if order == "desc" {
+		sortDir = -1
+	}
+
+	opts := options.Find().
+		SetSort(bson.D{{Key: sortBy, Value: sortDir}}).
+		SetLimit(limit).
+		SetSkip(offset)
+
+	cursor, err := r.Collection.Find(ctx, filter, opts)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
 
 	var result []models.Pekerjaan
-	for rows.Next() {
-		var p models.Pekerjaan
-		if err := rows.Scan(
-			&p.ID, &p.AlumniID, &p.NamaPerusahaan, &p.Posisi,
-			&p.BidangIndustri, &p.LokasiKerja, &p.GajiRange,
-			&p.TanggalMulai, &p.TanggalSelesai, &p.StatusPekerjaan,
-			&p.Deskripsi, &p.CreatedAt, &p.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		result = append(result, p)
+	if err := cursor.All(ctx, &result); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
 
-func CountPekerjaanRepo(search string) (int, error) {
-	var total int
-	err := database.DB.QueryRow(`
-        SELECT COUNT(*) 
-        FROM pekerjaan_alumni
-        WHERE nama_perusahaan ILIKE $1 
-           OR posisi_jabatan ILIKE $1 
-           OR bidang_industri ILIKE $1
-    `, "%"+search+"%").Scan(&total)
-
-	if err != nil {
-		return 0, err
+func (r *PekerjaanRepository) CountPekerjaanRepo(ctx context.Context, search string) (int64, error) {
+	filter := bson.M{
+		"$or": []bson.M{
+			{"nama_perusahaan": bson.M{"$regex": search, "$options": "i"}},
+			{"posisi_jabatan": bson.M{"$regex": search, "$options": "i"}},
+			{"bidang_industri": bson.M{"$regex": search, "$options": "i"}},
+		},
 	}
-	return total, nil
+	return r.Collection.CountDocuments(ctx, filter)
 }
 
-func SoftDeleteByAdmin(pekerjaanID, adminID int) error {
+// ------------------------ SOFT DELETE ---------------------------
+
+// SoftDeleteByAdmin
+func (r *PekerjaanRepository) SoftDeleteByAdmin(ctx context.Context, pekerjaanID, admin string) error {
+	objID, err := primitive.ObjectIDFromHex(pekerjaanID)
+	if err != nil {
+		return errors.New("invalid pekerjaan id")
+	}
 	now := time.Now()
-	_, err := database.DB.Exec(`
-		UPDATE pekerjaan_alumni
-		SET is_delete = TRUE,
-		    deleted_at = $1,
-		    deleted_by = $2
-		WHERE id = $3
-		  AND is_delete = FALSE
-	`, now, adminID, pekerjaanID)
+	update := bson.M{
+		"$set": bson.M{
+			"is_delete":  true,
+			"deleted_at": now,
+			"deleted_by": admin,
+		},
+	}
+	_, err = r.Collection.UpdateByID(ctx, objID, update)
 	return err
 }
 
-func SoftDeleteByUser(pekerjaanID, userID int) (int64, error) {
-	now := time.Now()
-	res, err := database.DB.Exec(`
-		UPDATE pekerjaan_alumni AS pa
-		SET is_delete = TRUE,
-		    deleted_at = $1,
-		    deleted_by = $2
-		FROM alumni AS a
-		WHERE pa.alumni_id = a.id
-		  AND a.user_id = $2
-		  AND pa.id = $3
-		  AND pa.is_delete = FALSE
-	`, now, userID, pekerjaanID)
-
+// SoftDeleteByUser
+func (r *PekerjaanRepository) SoftDeleteByUser(ctx context.Context, pekerjaanID, user string) error {
+	objID, err := primitive.ObjectIDFromHex(pekerjaanID)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return res.RowsAffected()
-}
-
-func HardDeleteByAdmin(pekerjaanID int) error {
-	_, err := database.DB.Exec(`
-		DELETE FROM pekerjaan_alumni
-		WHERE id = $1
-	`, pekerjaanID)
+	now := time.Now()
+	update := bson.M{
+		"$set": bson.M{
+			"is_delete":  true,
+			"deleted_at": now,
+			"deleted_by": user,
+		},
+	}
+	_, err = r.Collection.UpdateOne(ctx, bson.M{"_id": objID, "deleted_by": bson.M{"$ne": user}}, update)
 	return err
 }
 
-func HardDeleteByUser(pekerjaanID, userID int) (int64, error) {
-	res, err := database.DB.Exec(`
-		DELETE FROM pekerjaan_alumni AS pa
-		USING alumni AS a
-		WHERE pa.alumni_id = a.id
-		  AND a.user_id = $2
-		  AND pa.id = $1
-	`, pekerjaanID, userID)
+// ------------------------ HARD DELETE ---------------------------
 
+func (r *PekerjaanRepository) HardDeleteByAdmin(ctx context.Context, pekerjaanID string) error {
+	objID, err := primitive.ObjectIDFromHex(pekerjaanID)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return res.RowsAffected()
+	_, err = r.Collection.DeleteOne(ctx, bson.M{"_id": objID})
+	return err
 }
 
-func GetDeletePekerjaanAdmin() ([]models.Pekerjaan, error) {
-	rows, err := database.DB.Query(`
-        SELECT id, alumni_id, nama_perusahaan, posisi_jabatan, bidang_industri, lokasi_kerja, gaji_range,
-               tanggal_mulai_kerja, tanggal_selesai_kerja, status_pekerjaan, deskripsi_pekerjaan,
-               is_delete, deleted_by, deleted_at, created_at, updated_at
-        FROM pekerjaan_alumni
-        WHERE is_delete = TRUE
-        ORDER BY deleted_at DESC
-    `)
+func (r *PekerjaanRepository) HardDeleteByUser(ctx context.Context, pekerjaanID, user string) error {
+	objID, err := primitive.ObjectIDFromHex(pekerjaanID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer rows.Close()
-
-	var list []models.Pekerjaan
-	for rows.Next() {
-		var p models.Pekerjaan
-		if err := rows.Scan(
-			&p.ID, &p.AlumniID, &p.NamaPerusahaan, &p.Posisi, &p.BidangIndustri, &p.LokasiKerja,
-			&p.GajiRange, &p.TanggalMulai, &p.TanggalSelesai, &p.StatusPekerjaan, &p.Deskripsi,
-			&p.IsDelete, &p.DeletedBy, &p.DeletedAt, &p.CreatedAt, &p.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		list = append(list, p)
-	}
-	return list, nil
+	_, err = r.Collection.DeleteOne(ctx, bson.M{"_id": objID, "deleted_by": user})
+	return err
 }
 
-func GetDeletePekerjaanUser(userID int) ([]models.Pekerjaan, error) {
-	rows, err := database.DB.Query(`
-        SELECT pa.id, pa.alumni_id, pa.nama_perusahaan, pa.posisi_jabatan, pa.bidang_industri, pa.lokasi_kerja, pa.gaji_range,
-               pa.tanggal_mulai_kerja, pa.tanggal_selesai_kerja, pa.status_pekerjaan, pa.deskripsi_pekerjaan,
-               pa.is_delete, pa.deleted_by, pa.deleted_at, pa.created_at, pa.updated_at
-        FROM pekerjaan_alumni pa
-        JOIN alumni a ON pa.alumni_id = a.id
-        WHERE a.user_id = $1
-          AND pa.is_delete = TRUE
-        ORDER BY pa.deleted_at DESC
-    `, userID)
+// ----------------------- VIEW DELETED ----------------------------
+
+func (r *PekerjaanRepository) GetDeletePekerjaanAdmin(ctx context.Context) ([]models.Pekerjaan, error) {
+	cursor, err := r.Collection.Find(ctx, bson.M{"is_delete": true}, options.Find().SetSort(bson.D{{Key: "deleted_at", Value: -1}}))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer cursor.Close(ctx)
 
-	var list []models.Pekerjaan
-	for rows.Next() {
-		var p models.Pekerjaan
-		if err := rows.Scan(
-			&p.ID, &p.AlumniID, &p.NamaPerusahaan, &p.Posisi, &p.BidangIndustri, &p.LokasiKerja,
-			&p.GajiRange, &p.TanggalMulai, &p.TanggalSelesai, &p.StatusPekerjaan, &p.Deskripsi,
-			&p.IsDelete, &p.DeletedBy, &p.DeletedAt, &p.CreatedAt, &p.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		list = append(list, p)
+	var result []models.Pekerjaan
+	if err := cursor.All(ctx, &result); err != nil {
+		return nil, err
 	}
-	return list, nil
+	return result, nil
 }
 
+func (r *PekerjaanRepository) GetDeletePekerjaanUser(ctx context.Context, user string) ([]models.Pekerjaan, error) {
+	cursor, err := r.Collection.Find(ctx, bson.M{"is_delete": true, "deleted_by": user})
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
 
-func RestoreByAdmin(pekerjaanID, adminID int) error {
-    _, err := database.DB.Exec(`
-        UPDATE pekerjaan_alumni
-        SET is_delete = FALSE, deleted_at = NULL, deleted_by = NULL
-        WHERE id = $1 AND is_delete = TRUE
-    `, pekerjaanID)
-    return err
+	var result []models.Pekerjaan
+	if err := cursor.All(ctx, &result); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
-func RestoreByUser(pekerjaanID, userID int) (int64, error) {
-    res, err := database.DB.Exec(`
-        UPDATE pekerjaan_alumni pa
-        SET is_delete = FALSE, deleted_at = NULL, deleted_by = NULL
-        FROM alumni a
-        WHERE pa.alumni_id = a.id
-        AND a.user_id = $1
-        AND pa.id = $2
-        AND pa.is_delete = TRUE
-    `, userID, pekerjaanID)
-    if err != nil {
-        return 0, err
-    }
-    return res.RowsAffected()
+// ------------------------ RESTORE -------------------------------
+
+func (r *PekerjaanRepository) RestoreByAdmin(ctx context.Context, pekerjaanID string) error {
+	objID, err := primitive.ObjectIDFromHex(pekerjaanID)
+	if err != nil {
+		return err
+	}
+	update := bson.M{
+		"$set": bson.M{
+			"is_delete":  false,
+			"deleted_at": nil,
+			"deleted_by": nil,
+		},
+	}
+	_, err = r.Collection.UpdateByID(ctx, objID, update)
+	return err
+}
+
+func (r *PekerjaanRepository) RestoreByUser(ctx context.Context, pekerjaanID, user string) error {
+	objID, err := primitive.ObjectIDFromHex(pekerjaanID)
+	if err != nil {
+		return err
+	}
+	update := bson.M{
+		"$set": bson.M{
+			"is_delete":  false,
+			"deleted_at": nil,
+			"deleted_by": nil,
+		},
+	}
+	_, err = r.Collection.UpdateOne(ctx, bson.M{"_id": objID, "deleted_by": user}, update)
+	return err
 }

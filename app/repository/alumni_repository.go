@@ -2,168 +2,239 @@ package repository
 
 import (
 	"alumni/app/models"
-	"alumni/database"
-	"database/sql"
-	"fmt"
+	"context"
+	"errors"
 	"time"
+
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
-func GetAllAlumni() ([]models.Alumni, error) {
-	rows, err := database.DB.Query(`SELECT id, nim, nama, jurusan, angkatan, tahun_lulus, email, no_telepon, alamat, created_at, updated_at FROM alumni ORDER BY created_at DESC`)
+type AlumniRepository struct {
+	Collection *mongo.Collection
+}
+
+// Constructor
+func NewAlumniRepository(db *mongo.Database) *AlumniRepository {
+	return &AlumniRepository{
+		Collection: db.Collection("alumni"),
+	}
+}
+
+// ===========================================================
+// GET ALL
+// ===========================================================
+func (r *AlumniRepository) GetAll(ctx context.Context) ([]models.Alumni, error) {
+	cursor, err := r.Collection.Find(ctx, bson.M{}, options.Find().SetSort(bson.M{"created_at": -1}))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer cursor.Close(ctx)
 
-	var result []models.Alumni
-	for rows.Next() {
-		var a models.Alumni
-		if err := rows.Scan(&a.ID, &a.NIM, &a.Nama, &a.Jurusan, &a.Angkatan, &a.TahunLulus, &a.Email, &a.NoTelepon, &a.Alamat, &a.CreatedAt, &a.UpdatedAt); err != nil {
-			return nil, err
-		}
-		result = append(result, a)
+	var alumni []models.Alumni
+	if err = cursor.All(ctx, &alumni); err != nil {
+		return nil, err
 	}
-	return result, nil
+	return alumni, nil
 }
 
-func GetAlumniByID(id string) (models.Alumni, error) {
+// ===========================================================
+// GET BY ID
+// ===========================================================
+func (r *AlumniRepository) GetByID(ctx context.Context, id string) (models.Alumni, error) {
 	var a models.Alumni
-	row := database.DB.QueryRow(`SELECT id, nim, nama, jurusan, angkatan, tahun_lulus, email, no_telepon, alamat, created_at, updated_at FROM alumni WHERE id=$1`, id)
-	err := row.Scan(&a.ID, &a.NIM, &a.Nama, &a.Jurusan, &a.Angkatan, &a.TahunLulus, &a.Email, &a.NoTelepon, &a.Alamat, &a.CreatedAt, &a.UpdatedAt)
-	return a, err
-}
-
-func GetAlumniByUserID(userID int) (*models.Alumni, error) {
-    var a models.Alumni
-    err := database.DB.QueryRow(
-        `SELECT id, nim, nama, jurusan, tahun_lulus, user_id FROM alumni WHERE user_id=$1`,
-        userID,
-    ).Scan(&a.ID, &a.NIM, &a.Nama, &a.Jurusan, &a.TahunLulus, &a.UserID)
-
-    if err != nil {
-        return nil, err
-    }
-    return &a, nil
-}
-
-func CreateAlumni(req models.CreateAlumniRequest) (int, error) {
-	var id int
-	err := database.DB.QueryRow(
-		`INSERT INTO alumni (nim, nama, jurusan, angkatan, tahun_lulus, email, no_telepon, alamat, created_at, updated_at, user_id) 
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, $11) RETURNING id`,
-		req.NIM, req.Nama, req.Jurusan, req.Angkatan, req.TahunLulus, req.Email, req.NoTelepon, req.Alamat, time.Now(), time.Now(), req.UserID,
-	).Scan(&id)
-	return id, err
-}
-
-func UpdateAlumni(id string, req models.UpdateAlumniRequest) (int64, error) {
-	result, err := database.DB.Exec(
-		`UPDATE alumni SET nama=$1, jurusan=$2, angkatan=$3, tahun_lulus=$4, email=$5, no_telepon=$6, alamat=$7, updated_at=$8 WHERE id=$9`,
-		req.Nama, req.Jurusan, req.Angkatan, req.TahunLulus, req.Email, req.NoTelepon, req.Alamat, time.Now(), id,
-	)
+	objID, err := primitive.ObjectIDFromHex(id)
 	if err != nil {
-		return 0, err
+		return a, errors.New("id tidak valid")
 	}
-	return result.RowsAffected()
-}
 
-func DeleteAlumni(id string) (int64, error) {
-	result, err := database.DB.Exec("DELETE FROM alumni WHERE id=$1", id)
+	err = r.Collection.FindOne(ctx, bson.M{"_id": objID}).Decode(&a)
 	if err != nil {
-		return 0, err
+		return a, err
 	}
-	return result.RowsAffected()
+	return a, nil
 }
 
-func GetAlumniByGajiRange(min, max int) ([]models.AlumniPekerjaan, error) {
-	query := `
-    SELECT a.nama, a.tahun_lulus, p.posisi_jabatan, p.bidang_industri, p.gaji_range
-    FROM alumni a
-    JOIN pekerjaan_alumni p ON a.id = p.alumni_id
-    WHERE (regexp_replace(split_part(p.gaji_range, '-', 1), '[^0-9]', '', 'g')::int * 1000000) >= $1
-      AND (regexp_replace(split_part(p.gaji_range, '-', 2), '[^0-9]', '', 'g')::int * 1000000) <= $2
-`
+// ===========================================================
+// CREATE
+// ===========================================================
+func (r *AlumniRepository) Create(ctx context.Context, req models.CreateAlumniRequest) (string, error) {
+	data := bson.M{
+		"nim":          req.NIM,
+		"nama":         req.Nama,
+		"jurusan":      req.Jurusan,
+		"angkatan":     req.Angkatan,
+		"tahun_lulus":  req.TahunLulus,
+		"email":        req.Email,
+		"no_telepon":   req.NoTelepon,
+		"alamat":       req.Alamat,
+		"user_id":      req.UserID,
+		"created_at":   time.Now(),
+		"updated_at":   time.Now(),
+	}
 
-	rows, err := database.DB.Query(query, min, max)
+	result, err := r.Collection.InsertOne(ctx, data)
+	if err != nil {
+		return "", err
+	}
+	return result.InsertedID.(primitive.ObjectID).Hex(), nil
+}
+
+// ===========================================================
+// UPDATE
+// ===========================================================
+func (r *AlumniRepository) Update(ctx context.Context, id string, req models.UpdateAlumniRequest) error {
+	objID, err := primitive.ObjectIDFromHex(id)
+	if err != nil {
+		return errors.New("id tidak valid")
+	}
+
+	update := bson.M{
+		"$set": bson.M{
+			"nama":         req.Nama,
+			"jurusan":      req.Jurusan,
+			"angkatan":     req.Angkatan,
+			"tahun_lulus":  req.TahunLulus,
+			"email":        req.Email,
+			"no_telepon":   req.NoTelepon,
+			"alamat":       req.Alamat,
+			"updated_at":   time.Now(),
+		},
+	}
+
+	res, err := r.Collection.UpdateOne(ctx, bson.M{"_id": objID}, update)
+	if err != nil {
+		return err
+	}
+	if res.MatchedCount == 0 {
+		return errors.New("alumni tidak ditemukan")
+	}
+	return nil
+}
+
+// ===========================================================
+// DELETE
+// ===========================================================
+func (r *AlumniRepository) Delete(ctx context.Context, id string) error {
+	objID, err := primitive.ObjectIDFromHex(id)
+	if err != nil {
+		return errors.New("id tidak valid")
+	}
+
+	res, err := r.Collection.DeleteOne(ctx, bson.M{"_id": objID})
+	if err != nil {
+		return err
+	}
+	if res.DeletedCount == 0 {
+		return errors.New("alumni tidak ditemukan")
+	}
+	return nil
+}
+
+// ===========================================================
+// COUNT BY TAHUN LULUS
+// ===========================================================
+func (r *AlumniRepository) CountByTahunLulus(ctx context.Context, tahun int) (int64, error) {
+	count, err := r.Collection.CountDocuments(ctx, bson.M{"tahun_lulus": tahun})
+	return count, err
+}
+
+// ===========================================================
+// GET BY GAJI RANGE
+// (Diasumsikan punya subdokumen pekerjaan dengan field gaji_min & gaji_max)
+// ===========================================================
+func (r *AlumniRepository) GetByGajiRange(ctx context.Context, min, max int) ([]models.AlumniPekerjaan, error) {
+	filter := bson.M{
+		"pekerjaan.gaji_min": bson.M{"$gte": min},
+		"pekerjaan.gaji_max": bson.M{"$lte": max},
+	}
+	cursor, err := r.Collection.Find(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer cursor.Close(ctx)
 
 	var result []models.AlumniPekerjaan
-	for rows.Next() {
-		var ap models.AlumniPekerjaan
-		if err := rows.Scan(&ap.Nama, &ap.TahunLulus, &ap.PosisiJabatan, &ap.BidangIndustri, &ap.GajiRange); err != nil {
-			return nil, err
-		}
-		result = append(result, ap)
+	if err = cursor.All(ctx, &result); err != nil {
+		return nil, err
 	}
-
 	return result, nil
 }
 
-func GetAlumniRepo(search, sortBy, order string, limit, offset int)([]models.AlumniPekerjaan, error){
-	baseQuery := fmt.Sprintf(
-		`SELECT a.nama, a.tahun_lulus, p.posisi_jabatan, p.bidang_industri, p.gaji_range
-		FROM alumni a
-		JOIN pekerjaan_alumni p ON a.id = p.alumni_id
-		WHERE a.nama ILike $1 OR p.posisi_jabatan ILIKE $1 ORDER BY %s %s`, sortBy, order)
-		
-	var rows *sql.Rows
-	var err error
-
-	if limit >0 {
-		rows, err = database.DB.Query(baseQuery+`LIMIT $2 OFFSET $3`, "%"+search+"%", limit, offset)
-	} else {
-		rows, err = database.DB.Query(baseQuery, "%"+search+"%")
+// ===========================================================
+// PAGINATION + SEARCH
+// ===========================================================
+func (r *AlumniRepository) GetPaginated(ctx context.Context, search, sortBy, order string, limit, skip int64) ([]models.AlumniPekerjaan, error) {
+	sortOrder := 1
+	if order == "desc" {
+		sortOrder = -1
 	}
 
+	filter := bson.M{}
+	if search != "" {
+		filter = bson.M{
+			"$or": []bson.M{
+				{"nama": bson.M{"$regex": search, "$options": "i"}},
+				{"pekerjaan.posisi_jabatan": bson.M{"$regex": search, "$options": "i"}},
+			},
+		}
+	}
+
+	opts := options.Find().
+		SetSkip(skip).
+		SetLimit(limit).
+		SetSort(bson.D{{Key: sortBy, Value: sortOrder}})
+
+	cursor, err := r.Collection.Find(ctx, filter, opts)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer cursor.Close(ctx)
 
-	var result []models.AlumniPekerjaan
-	for rows.Next(){
-		var ap models.AlumniPekerjaan
-		if err := rows.Scan(&ap.Nama, &ap.TahunLulus, &ap.PosisiJabatan, &ap.BidangIndustri, &ap.GajiRange); err != nil {
-			return nil, err
+	var alumni []models.AlumniPekerjaan
+	if err = cursor.All(ctx, &alumni); err != nil {
+		return nil, err
+	}
+	return alumni, nil
+}
+
+func (r *AlumniRepository) CountSearch(ctx context.Context, search string) (int64, error) {
+	filter := bson.M{}
+	if search != "" {
+		filter = bson.M{
+			"$or": []bson.M{
+				{"nama": bson.M{"$regex": search, "$options": "i"}},
+				{"pekerjaan.posisi_jabatan": bson.M{"$regex": search, "$options": "i"}},
+			},
 		}
-		result = append(result, ap)
+	}
+	return r.Collection.CountDocuments(ctx, filter)
+}
+
+// ===========================================================
+// GET TWO JOBS (alumni dengan 2 pekerjaan)
+// ===========================================================
+func (r *AlumniRepository) GetTwoJobs(ctx context.Context) ([]models.GetTwoJobs, error) {
+	pipeline := mongo.Pipeline{
+		{{Key: "$match", Value: bson.M{"pekerjaan": bson.M{"$exists": true}}}},
+		{{Key: "$project", Value: bson.M{
+			"nama": 1, "nim": 1,
+			"jumlah_pekerjaan": bson.M{"$size": "$pekerjaan"},
+		}}},
+		{{Key: "$match", Value: bson.M{"jumlah_pekerjaan": 2}}},
+	}
+
+	cursor, err := r.Collection.Aggregate(ctx, pipeline)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	var result []models.GetTwoJobs
+	if err = cursor.All(ctx, &result); err != nil {
+		return nil, err
 	}
 	return result, nil
-}
-
-func CountAlumniRepo(search string) (int, error){
-	var total int 
-	err := database.DB.QueryRow(
-		`SELECT COUNT(*)
-		FROM alumni a
-		JOIN pekerjaan_alumni p ON a.id = p.alumni_id
-		WHERE a.nama ILIKE $1 OR p.posisi_jabatan ILIKE $1`, "%"+search+"%").Scan(&total)
-		return total, err
-}
-
-func GetTwoJobs() ([]models.GetTwoJobs, error) {
-	rows, err := database.DB.Query(
-		`SELECT a.id, a.nim, a.nama
-		 FROM alumni a
-		 JOIN pekerjaan_alumni p ON a.id = p.alumni_id
-		 GROUP BY a.id, a.nim, a.nama
-		 HAVING COUNT(p.id) = 2`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var alumniList []models.GetTwoJobs
-	for rows.Next() {
-		var a models.GetTwoJobs
-		if err := rows.Scan(&a.ID, &a.NIM, &a.Nama); 
-		err != nil {
-			return nil, err
-		}
-		alumniList = append(alumniList, a)
-	}
-	return alumniList, nil
 }
